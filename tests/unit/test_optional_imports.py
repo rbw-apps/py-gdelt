@@ -66,6 +66,8 @@ def test_base_imports_and_doc_client_do_not_require_google() -> None:
             async with GDELTClient(settings=GDELTSettings()) as client:
                 doc = client.doc
                 assert isinstance(doc, DocEndpoint)
+                mentions = client.mentions
+                assert mentions is not None
 
         asyncio.run(main())
         assert py_gdelt is not None

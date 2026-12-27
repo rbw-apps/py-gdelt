@@ -8,8 +8,10 @@ Mentions files are TAB-delimited with 16 columns (v2 only, no v1 format exists).
 """
 
 import logging
+import math
 from collections.abc import Iterator
 
+from py_gdelt.exceptions import DataError
 from py_gdelt.models._internal import _RawMention
 
 
@@ -32,15 +34,51 @@ class MentionsParser:
         - No header row
     """
 
-    def parse(self, data: bytes, is_translated: bool = False) -> Iterator[_RawMention]:
+    @staticmethod
+    def _validate_numbers(parts: list[str], line_num: int) -> None:
+        """Check numbers before the public model can substitute defaults."""
+        try:
+            parts[0] = str(int(parts[0]))
+        except ValueError as e:
+            msg = f"Invalid GlobalEventID at line {line_num}: {parts[0]!r}"
+            raise DataError(msg) from e
+
+        try:
+            # Mention type, sentence ID and confidence are required integers.
+            for idx in (3, 6, 11):
+                int(parts[idx])
+            # Character offsets and document length can be blank.
+            for idx in (7, 8, 9, 12):
+                if parts[idx].strip():
+                    int(parts[idx])
+            if parts[13].strip() and not math.isfinite(float(parts[13])):
+                msg = f"Invalid document tone at line {line_num}"
+                raise DataError(msg)
+        except ValueError as e:
+            msg = f"Invalid number at line {line_num}: {e}"
+            raise DataError(msg) from e
+
+        if parts[10].strip() not in {"", "0", "1"}:
+            msg = f"Invalid InRawText flag at line {line_num}"
+            raise DataError(msg)
+
+    def parse(
+        self,
+        data: bytes,
+        is_translated: bool = False,
+        *,
+        strict: bool = False,
+    ) -> Iterator[_RawMention]:
         """Parse raw bytes into _RawMention records.
 
         Decodes UTF-8 data and parses each line into a _RawMention dataclass.
-        Malformed lines are logged and skipped to ensure resilience.
+        By default malformed lines are logged and skipped.
 
         Args:
             data: Raw bytes from GDELT Mentions file (typically from .zip extraction)
             is_translated: Whether the file is from translated feed (not used in v2)
+            strict: Whether malformed archive rows should raise ``DataError`` instead
+                of being logged and skipped.
 
         Yields:
             _RawMention: Parsed mention records with all fields as strings
@@ -53,6 +91,9 @@ class MentionsParser:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             logger.exception("Failed to decode mentions data as UTF-8")
+            if strict:
+                msg = "Failed to decode mentions data as UTF-8"
+                raise DataError(msg) from None
             return
 
         for line_num, line in enumerate(text.splitlines(), start=1):
@@ -64,12 +105,14 @@ class MentionsParser:
 
             # Validate expected column count
             if len(parts) != 16:
-                logger.warning(
-                    "Malformed mention at line %d: expected 16 columns, got %d - skipping",
-                    line_num,
-                    len(parts),
-                )
+                msg = f"Malformed mention at line {line_num}: expected 16 columns, got {len(parts)}"
+                if strict:
+                    raise DataError(msg)
+                logger.warning("%s - skipping", msg)
                 continue
+
+            if strict:
+                self._validate_numbers(parts, line_num)
 
             # Extract fields - convert empty strings to None
             def field(idx: int, parts: list[str] = parts) -> str | None:
@@ -110,6 +153,9 @@ class MentionsParser:
                 )
 
             except (ValueError, IndexError) as e:
+                if strict:
+                    msg = f"Failed to parse mention at line {line_num}: {e}"
+                    raise DataError(msg) from e
                 logger.warning(
                     "Failed to parse mention at line %d: %s - skipping",
                     line_num,

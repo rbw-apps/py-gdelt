@@ -26,7 +26,13 @@ from py_gdelt.exceptions import (
     ConfigurationError,
     RateLimitError,
 )
-from py_gdelt.filters import DateRange, EventFilter, GKGFilter, NGramsFilter
+from py_gdelt.filters import (
+    DateRange,
+    EventFilter,
+    GKGFilter,
+    NGramsFilter,
+    _validate_mentions_filter,
+)
 from py_gdelt.sources._bigquery_rows import (
     _bq_row_to_raw_event,
     _bq_row_to_raw_gkg,
@@ -472,24 +478,54 @@ class DataFetcher:
             filter_obj, EventsParser(), use_bigquery=use_bigquery, columns=columns, limit=limit
         )
 
+    @staticmethod
+    def _prepare_mentions_query(
+        global_event_id: int | str | None,
+        filter_obj: EventFilter | None,
+        use_bigquery: bool | None,
+        limit: int | None,
+        bigquery_configured: bool,
+    ) -> tuple[int | None, EventFilter, bool]:
+        """Validate Mentions arguments and choose the requested source."""
+        if filter_obj is None:
+            msg = "filter_obj is required for Mentions queries"
+            raise ValueError(msg)
+        _validate_mentions_filter(filter_obj)
+
+        event_id: int | None = None
+        if global_event_id is not None:
+            try:
+                event_id = int(str(global_event_id).strip())
+            except ValueError as e:
+                msg = "global_event_id must be an integer"
+                raise ValueError(msg) from e
+        if limit is not None and limit < 0:
+            msg = "limit must be >= 0"
+            raise ValueError(msg)
+        effective_use_bigquery = use_bigquery is True or (
+            use_bigquery is None and event_id is not None and bigquery_configured
+        )
+        return event_id, filter_obj, effective_use_bigquery
+
     async def fetch_mentions(
         self,
-        global_event_id: int,
-        filter_obj: EventFilter,
+        global_event_id: int | str | None = None,
+        filter_obj: EventFilter | None = None,
         *,
-        use_bigquery: bool = False,
+        use_bigquery: bool | None = None,
         columns: Collection[str] | None = None,
         limit: int | None = None,
     ) -> AsyncIterator[_RawMention]:
-        """Fetch GDELT Mentions for a specific event.
+        """Fetch GDELT Mentions from archive files or explicit BigQuery.
 
-        This method fetches all mentions of a specific event from the Mentions table.
-        Note that mentions require a date range filter for efficient querying.
+        A missing event ID performs a bulk file query. With an event ID, the
+        default source is BigQuery when configured and files otherwise.
 
         Args:
-            global_event_id: Global event ID to fetch mentions for (integer)
-            filter_obj: Filter with date range (other fields ignored for mentions)
-            use_bigquery: If True, skip files and use BigQuery directly
+            global_event_id: Optional Global event ID to filter for (integer)
+            filter_obj: Filter with date range and translation option
+            use_bigquery: ``True`` forces BigQuery, ``False`` forces files, and
+                ``None`` uses configured BigQuery for event-specific requests.
             columns: Optional collection of BigQuery column names for column projection.
                 When specified, raw dicts are yielded instead of ``_RawMention``.
             limit: Maximum number of records to return (None for unlimited)
@@ -509,38 +545,109 @@ class DataFetcher:
             >>> async for mention in fetcher.fetch_mentions(123456789, filter_obj):
             ...     print(mention.mention_source_name)
         """
-        # For mentions, we need to use BigQuery as files don't support event-specific queries
-        if not use_bigquery and self._bq is None:
-            msg = (
-                "Mentions queries require BigQuery (files don't support event-specific filtering). "
-                "Please configure BigQuery credentials or set use_bigquery=True."
+        event_id, filter_obj, effective_use_bigquery = self._prepare_mentions_query(
+            global_event_id,
+            filter_obj,
+            use_bigquery,
+            limit,
+            self._bq is not None,
+        )
+
+        if effective_use_bigquery:
+            if event_id is None:
+                msg = "BigQuery Mentions queries require global_event_id"
+                raise ValueError(msg)
+            bigquery_source = self._bq
+            if bigquery_source is None:
+                msg = "BigQuery requested but not configured"
+                logger.error(msg)
+                raise ConfigurationError(msg)
+            if filter_obj.include_translated is False:
+                msg = "BigQuery Mentions queries do not support include_translated=False"
+                raise ValueError(msg)
+            if limit == 0:
+                return
+            logger.info("Querying BigQuery mentions for event %s", event_id)
+            rows = bigquery_source.query_mentions(
+                global_event_id=event_id,
+                columns=list(columns) if columns is not None else None,
+                date_range=filter_obj.date_range,
+                limit=limit,
             )
-            logger.error(msg)
-            raise ConfigurationError(msg)
+            async with closing_stream(rows):
+                async for row in rows:
+                    if columns is not None:
+                        yield row  # type: ignore[misc]
+                    else:
+                        yield _bq_row_to_raw_mention(row)
+            return
 
-        if self._bq is None:
-            msg = "BigQuery required for mentions but not configured"
-            logger.error(msg)
-            raise ConfigurationError(msg)
-
-        # Query BigQuery mentions table
-        logger.info("Querying mentions for event %s", global_event_id)
         if columns is not None:
-            # Column projection: yield raw BQ dicts
-            async for row in self._bq.query_mentions(
-                global_event_id=global_event_id,
-                columns=list(columns),
-                date_range=filter_obj.date_range,
-                limit=limit,
-            ):
-                yield row  # type: ignore[misc]
-        else:
-            async for row in self._bq.query_mentions(
-                global_event_id=global_event_id,
-                date_range=filter_obj.date_range,
-                limit=limit,
-            ):
-                yield _bq_row_to_raw_mention(row)
+            msg = "Column projection requires use_bigquery=True"
+            raise ValueError(msg)
+        if limit == 0:
+            return
+
+        mentions = self._fetch_mentions_from_files(
+            event_id,
+            filter_obj,
+        )
+        final_mention: _RawMention | None = None
+        mentions_count = 0
+        async with closing_stream(mentions):
+            async for mention in mentions:
+                mentions_count += 1
+                if limit is not None and mentions_count >= limit:
+                    final_mention = mention
+                    break
+                yield mention
+        if final_mention is not None:
+            yield final_mention
+
+    async def _fetch_mentions_from_files(
+        self,
+        global_event_id: int | None,
+        filter_obj: EventFilter,
+    ) -> AsyncIterator[_RawMention]:
+        """Download and filter Mentions archives without using BigQuery."""
+        start_dt = datetime.combine(filter_obj.date_range.start, datetime.min.time())
+        end_date = filter_obj.date_range.end or filter_obj.date_range.start
+        end_dt = datetime.combine(end_date, datetime.max.time())
+        urls = await self._file.get_files_for_date_range(
+            start_date=start_dt,
+            end_date=end_dt,
+            file_type="mentions",
+            include_translation=filter_obj.include_translated,
+        )
+        logger.info(
+            "Fetching %d mentions files for date range %s to %s",
+            len(urls),
+            filter_obj.date_range.start,
+            end_date,
+        )
+
+        files = self._file.stream_files(
+            urls,
+            raise_on_error=True,
+            strict_archive=True,
+        )
+        event_id = str(global_event_id) if global_event_id is not None else None
+        from py_gdelt.parsers import MentionsParser
+
+        parser = MentionsParser()
+        async with closing_stream(files):
+            async for url, data in files:
+                is_translated = ".translation" in url
+                for mention in parser.parse(
+                    data,
+                    is_translated=is_translated,
+                    strict=True,
+                ):
+                    if event_id is not None and mention.global_event_id != event_id:
+                        continue
+                    yield mention
+
+        logger.info("Fetched Mentions from file source")
 
     def fetch_gkg(
         self,

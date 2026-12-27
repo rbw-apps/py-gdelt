@@ -4,7 +4,7 @@ This module provides the MentionsEndpoint class for accessing GDELT Mentions dat
 which tracks individual mentions of events across different news sources. Each mention
 links to an event via GlobalEventID.
 
-The endpoint uses DataFetcher for source orchestration (files primary, BigQuery fallback)
+The endpoint uses DataFetcher for file parsing and explicit BigQuery access
 and converts internal _RawMention dataclasses to public Mention Pydantic models at the
 yield boundary.
 """
@@ -12,18 +12,20 @@ yield boundary.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from py_gdelt._sync import SyncEndpoint
+from py_gdelt.filters import EventFilter
 from py_gdelt.models.common import FetchResult
 from py_gdelt.models.events import Mention
+from py_gdelt.sources.fetcher import closing_stream
 
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Collection, Iterator
 
     from py_gdelt.config import GDELTSettings
-    from py_gdelt.filters import DateRange, EventFilter
+    from py_gdelt.filters import DateRange
     from py_gdelt.models._internal import _RawMention
     from py_gdelt.sources.bigquery import BigQuerySource
     from py_gdelt.sources.fetcher import DataFetcher, ErrorPolicy
@@ -42,48 +44,47 @@ class MentionsEndpoint(SyncEndpoint):
     Each mention links to an event in the Events table via GlobalEventID and contains
     metadata about the source, timing, document position, and confidence.
 
-    This endpoint uses DataFetcher for multi-source orchestration:
-    - Primary: File downloads (free, no credentials needed)
-    - Fallback: BigQuery (on rate limit/error, if credentials configured)
+    This endpoint reads Mentions archives directly for bulk queries and can use
+    BigQuery explicitly for event-specific queries.
 
     Args:
         file_source: FileSource instance for downloading GDELT files
-        bigquery_source: Optional BigQuerySource instance for fallback queries
+        bigquery_source: Optional BigQuerySource instance for explicit event queries
         settings: Optional GDELTSettings for configuration (currently unused but
             reserved for future features like caching)
-        fallback_enabled: Whether to fallback to BigQuery on errors (default: True)
-        error_policy: How to handle errors - 'raise', 'warn', or 'skip' (default: 'warn')
+        fallback_enabled: Retained for compatibility with other endpoints (default: True)
+        error_policy: Compatibility-only error policy retained by the fetcher
+            (default: 'warn')
 
     Note:
-        Mentions queries require BigQuery as files don't support event-specific filtering.
-        File downloads would require fetching entire date ranges and filtering client-side,
-        which is inefficient for single-event queries.
-        BigQuery fallback only activates if both fallback_enabled=True AND
-        bigquery_source is provided AND credentials are configured.
+        File queries download complete date-range archives and filter event IDs
+        client-side. BigQuery is never used as an automatic fallback after a
+        file query starts.
 
     Example:
         >>> from datetime import date
         >>> from py_gdelt.filters import DateRange, EventFilter
-        >>> from py_gdelt.sources import FileSource, BigQuerySource
-        >>> from py_gdelt.sources.fetcher import DataFetcher
+        >>> from py_gdelt.sources import FileSource
         >>>
         >>> async with FileSource() as file_source:
-        ...     bq_source = BigQuerySource()
-        ...     fetcher = DataFetcher(file_source=file_source, bigquery_source=bq_source)
-        ...     endpoint = MentionsEndpoint(fetcher=fetcher)
+        ...     endpoint = MentionsEndpoint(file_source=file_source)
         ...
         ...     filter_obj = EventFilter(
-        ...         date_range=DateRange(start=date(2024, 1, 1), end=date(2024, 1, 7))
+        ...         date_range=DateRange(start=date(2024, 1, 1), end=date(2024, 1, 1))
         ...     )
         ...
-        ...     # Batch query
-        ...     result = await endpoint.query(global_event_id="123456789", filter_obj=filter_obj)
+        ...     # Bulk file query
+        ...     result = await endpoint.query(
+        ...         filter_obj=filter_obj, use_bigquery=False, limit=5
+        ...     )
         ...     print(f"Found {len(result)} mentions")
         ...     for mention in result:
         ...         print(mention.source_name)
         ...
         ...     # Streaming query
-        ...     async for mention in endpoint.stream(global_event_id="123456789", filter_obj=filter_obj):
+        ...     async for mention in endpoint.stream(
+        ...         filter_obj=filter_obj, use_bigquery=False, limit=5
+        ...     ):
         ...         print(mention.source_name)
     """
 
@@ -112,24 +113,46 @@ class MentionsEndpoint(SyncEndpoint):
             error_policy,
         )
 
+    @staticmethod
+    def _normalize_query_args(
+        global_event_id: int | str | EventFilter | None,
+        filter_obj: object | None,
+    ) -> tuple[int | str | None, EventFilter]:
+        """Normalize legacy event-first and bulk filter-only call forms."""
+        if isinstance(global_event_id, EventFilter):
+            if filter_obj is not None:
+                msg = "Pass either global_event_id or filter_obj as the first argument"
+                raise TypeError(msg)
+            filter_obj = global_event_id
+            global_event_id = None
+        if filter_obj is None:
+            msg = "filter_obj is required for Mentions queries"
+            raise ValueError(msg)
+        if not isinstance(filter_obj, EventFilter):
+            msg = "Mentions queries require an EventFilter"
+            raise TypeError(msg)
+        return global_event_id, filter_obj
+
     async def query(
         self,
-        global_event_id: int,
-        filter_obj: EventFilter,
+        global_event_id: int | str | EventFilter | None = None,
+        filter_obj: EventFilter | None = None,
         *,
-        use_bigquery: bool = True,
+        use_bigquery: bool | None = None,
         columns: Collection[str] | None = None,
         limit: int | None = None,
     ) -> FetchResult[Mention]:
-        """Query mentions for a specific event and return all results.
+        """Query mentions for an event or date range and return all results.
 
         This method collects all mentions into memory and returns them as a FetchResult.
         For large result sets or memory-constrained environments, use stream() instead.
 
         Args:
-            global_event_id: Global event ID to fetch mentions for (integer)
+            global_event_id: Optional Global event ID to filter for (integer). Omit
+                it for a bulk file query.
             filter_obj: Filter with date range for the query window
-            use_bigquery: If True, use BigQuery directly (default: True, recommended for mentions)
+            use_bigquery: ``True`` forces BigQuery, ``False`` forces files, and
+                ``None`` uses configured BigQuery for event-specific requests.
             columns: Optional collection of BigQuery column names for column projection.
                 When specified, raw dicts are returned instead of Mention models.
             limit: Maximum number of mentions to return (None for unlimited)
@@ -151,69 +174,45 @@ class MentionsEndpoint(SyncEndpoint):
             >>> for mention in result:
             ...     print(f"{mention.source_name}: {mention.confidence}%")
         """
-        logger.info(
-            "Querying mentions for event %s (date_range=%s to %s, use_bigquery=%s)",
-            global_event_id,
-            filter_obj.date_range.start,
-            filter_obj.date_range.end or filter_obj.date_range.start,
-            use_bigquery,
-        )
-
-        # Column projection mode: return raw dicts, skip model conversion
-        if columns is not None:
-            raw_rows: list[dict[str, Any]] = [
-                raw_mention  # type: ignore[misc]
-                async for raw_mention in self._fetcher.fetch_mentions(
-                    global_event_id=global_event_id,
-                    filter_obj=filter_obj,
-                    use_bigquery=use_bigquery,
-                    columns=columns,
-                    limit=limit,
-                )
-            ]
-            if limit is not None:
-                raw_rows = raw_rows[:limit]
-            return FetchResult(data=raw_rows, failed=[])  # type: ignore[arg-type]
-
-        # Collect all mentions
-        mentions: list[Mention] = [
-            mention
-            async for mention in self.stream(
+        rows: list[Mention] = [
+            row
+            async for row in self.stream(
                 global_event_id=global_event_id,
                 filter_obj=filter_obj,
                 use_bigquery=use_bigquery,
+                columns=columns,
                 limit=limit,
             )
         ]
 
         logger.info(
             "Query complete: fetched %d mentions for event %s",
-            len(mentions),
+            len(rows),
             global_event_id,
         )
 
-        # For now, return FetchResult with no failures
-        # In future, we could track file-level failures if using file source
-        return FetchResult(data=mentions, failed=[])
+        return FetchResult(data=rows, failed=[])
 
     async def stream(
         self,
-        global_event_id: int,
-        filter_obj: EventFilter,
+        global_event_id: int | str | EventFilter | None = None,
+        filter_obj: EventFilter | None = None,
         *,
-        use_bigquery: bool = True,
+        use_bigquery: bool | None = None,
         columns: Collection[str] | None = None,
         limit: int | None = None,
     ) -> AsyncIterator[Mention]:
-        """Stream mentions for a specific event.
+        """Stream mentions for an event or date range.
 
         This method yields mentions one at a time, converting from internal _RawMention
         to public Mention model at the yield boundary. Memory-efficient for large result sets.
 
         Args:
-            global_event_id: Global event ID to fetch mentions for (integer)
+            global_event_id: Optional Global event ID to filter for (integer). Omit
+                it for a bulk file stream.
             filter_obj: Filter with date range for the query window
-            use_bigquery: If True, use BigQuery directly (default: True, recommended for mentions)
+            use_bigquery: ``True`` forces BigQuery, ``False`` forces files, and
+                ``None`` uses configured BigQuery for event-specific requests.
             columns: Optional collection of BigQuery column names for column projection.
                 When specified, raw dicts are yielded instead of Mention models.
             limit: Maximum number of mentions to yield (None for unlimited)
@@ -234,6 +233,7 @@ class MentionsEndpoint(SyncEndpoint):
             ...     if mention.confidence >= 80:
             ...         print(f"High confidence: {mention.source_name}")
         """
+        global_event_id, filter_obj = self._normalize_query_args(global_event_id, filter_obj)
         logger.debug(
             "Streaming mentions for event %s (date_range=%s to %s)",
             global_event_id,
@@ -241,9 +241,7 @@ class MentionsEndpoint(SyncEndpoint):
             filter_obj.date_range.end or filter_obj.date_range.start,
         )
 
-        mentions_count = 0
-
-        # DataFetcher.fetch_mentions() now yields _RawMention for all sources
+        # DataFetcher.fetch_mentions() yields _RawMention or projected rows.
         raw_mentions: AsyncIterator[_RawMention] = self._fetcher.fetch_mentions(
             global_event_id=global_event_id,
             filter_obj=filter_obj,
@@ -253,27 +251,21 @@ class MentionsEndpoint(SyncEndpoint):
         )
 
         # Convert _RawMention to Mention at yield boundary
-        async for raw_mention in raw_mentions:
-            if columns is not None:
-                # Column projection: yield raw dict directly
-                yield raw_mention  # type: ignore[misc]
-                mentions_count += 1
-            else:
-                mention = Mention.from_raw(raw_mention)
-                mentions_count += 1
-                yield mention
-
-            if limit is not None and mentions_count >= limit:
-                return
-
-        logger.debug("Streamed %d mentions for event %s", mentions_count, global_event_id)
+        async with closing_stream(raw_mentions):
+            async for raw_mention in raw_mentions:
+                if columns is not None:
+                    # Column projection: yield raw dict directly
+                    yield raw_mention  # type: ignore[misc]
+                else:
+                    mention = Mention.from_raw(raw_mention)
+                    yield mention
 
     def query_sync(
         self,
-        global_event_id: int,
-        filter_obj: EventFilter,
+        global_event_id: int | str | EventFilter | None = None,
+        filter_obj: EventFilter | None = None,
         *,
-        use_bigquery: bool = True,
+        use_bigquery: bool | None = None,
         columns: Collection[str] | None = None,
         limit: int | None = None,
     ) -> FetchResult[Mention]:
@@ -283,9 +275,11 @@ class MentionsEndpoint(SyncEndpoint):
         method on the session loop or a temporary standalone loop. For better performance, use the async version directly.
 
         Args:
-            global_event_id: Global event ID to fetch mentions for (integer)
+            global_event_id: Optional Global event ID to filter for (integer). Omit
+                it for a bulk file query.
             filter_obj: Filter with date range for the query window
-            use_bigquery: If True, use BigQuery directly (default: True)
+            use_bigquery: ``True`` forces BigQuery, ``False`` forces files, and
+                ``None`` uses configured BigQuery for event-specific requests.
             columns: Optional collection of BigQuery column names for column projection.
                 When specified, raw dicts are returned instead of Mention models.
             limit: Maximum number of mentions to return (None for unlimited)
@@ -317,10 +311,10 @@ class MentionsEndpoint(SyncEndpoint):
 
     def stream_sync(
         self,
-        global_event_id: int,
-        filter_obj: EventFilter,
+        global_event_id: int | str | EventFilter | None = None,
+        filter_obj: EventFilter | None = None,
         *,
-        use_bigquery: bool = True,
+        use_bigquery: bool | None = None,
         columns: Collection[str] | None = None,
         limit: int | None = None,
     ) -> Iterator[Mention]:
@@ -333,9 +327,11 @@ class MentionsEndpoint(SyncEndpoint):
         Synchronous clients reuse their session loop for the whole stream.
 
         Args:
-            global_event_id: Global event ID to fetch mentions for (integer)
+            global_event_id: Optional Global event ID to filter for (integer). Omit
+                it for a bulk file stream.
             filter_obj: Filter with date range for the query window
-            use_bigquery: If True, use BigQuery directly (default: True)
+            use_bigquery: ``True`` forces BigQuery, ``False`` forces files, and
+                ``None`` uses configured BigQuery for event-specific requests.
             columns: Optional collection of BigQuery column names for column projection.
                 When specified, raw dicts are yielded instead of Mention models.
             limit: Maximum number of mentions to yield (None for unlimited)

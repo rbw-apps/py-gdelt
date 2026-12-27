@@ -13,7 +13,7 @@ GDELT provides multiple data sources accessible through different methods. Under
 | TV visual/AI | TV AI 2.0 | - | - | 2010+, limited | No equivalent |
 | Events v2 | - | Yes | Yes | Feb 2015+ | Files <-> BigQuery |
 | Events v1 | - | Yes | Yes | 1979 - Feb 2015 | Files <-> BigQuery |
-| Mentions | - | Yes | Yes | Feb 2015+ (v2 only) | Files <-> BigQuery |
+| [Mentions](../user-guide/events.md#mentions) | - | Yes, by event ID | Yes | Feb 2015+ (v2 only) | No |
 | GKG v2 | - | Yes | Yes | Feb 2015+ | Files <-> BigQuery |
 | GKG v1 | - | Yes | Yes | 2013 - Feb 2015 | Files <-> BigQuery |
 | Web NGrams 3.0 | - | Yes | Yes | Jan 2020+ | Files <-> BigQuery |

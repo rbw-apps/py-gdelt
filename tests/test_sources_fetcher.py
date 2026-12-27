@@ -4,7 +4,7 @@ This module tests the DataFetcher class which orchestrates source selection
 and fallback behavior between file downloads and BigQuery.
 """
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import date, datetime
 from unittest.mock import AsyncMock, MagicMock
 
@@ -612,19 +612,27 @@ class TestDataFetcherConvenienceMethods:
         mock_file_source.get_files_for_date_range.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_fetch_mentions_requires_bigquery(
+    @pytest.mark.parametrize("limit", [None, 0])
+    async def test_fetch_mentions_requires_bigquery_when_explicit(
         self,
         mock_file_source: MagicMock,
+        limit: int | None,
         event_filter: EventFilter,
     ) -> None:
-        """Test that fetch_mentions requires BigQuery."""
-        # Create fetcher WITHOUT BigQuery source
+        """Explicit BigQuery validates configuration before a zero limit."""
+        date_filter = EventFilter(date_range=event_filter.date_range)
         fetcher = DataFetcher(file_source=mock_file_source)
 
-        # Try to fetch mentions - should raise ConfigurationError
-        with pytest.raises(ConfigurationError, match="BigQuery"):
-            async for _ in fetcher.fetch_mentions("123", event_filter):
+        with pytest.raises(ConfigurationError, match="not configured"):
+            async for _ in fetcher.fetch_mentions(
+                "123",
+                date_filter,
+                use_bigquery=True,
+                limit=limit,
+            ):
                 pass
+
+        mock_file_source.get_files_for_date_range.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_fetch_mentions_with_bigquery(
@@ -651,11 +659,167 @@ class TestDataFetcherConvenienceMethods:
             bigquery_source=mock_bigquery_source,
         )
 
-        # Fetch mentions
-        mentions = [mention async for mention in fetcher.fetch_mentions("123", event_filter)]
+        date_filter = EventFilter(date_range=event_filter.date_range)
+        # Fetch mentions explicitly through BigQuery
+        mentions = [
+            mention
+            async for mention in fetcher.fetch_mentions(
+                "123",
+                date_filter,
+                use_bigquery=True,
+            )
+        ]
 
         assert len(mentions) == 1
         assert mentions[0].global_event_id == "123"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("use_bigquery", [None, True])
+    async def test_fetch_mentions_projection_uses_configured_or_explicit_bigquery(
+        self,
+        mock_file_source: MagicMock,
+        mock_bigquery_source: MagicMock,
+        event_filter: EventFilter,
+        use_bigquery: bool | None,
+    ) -> None:
+        """Column projection uses configured or explicitly selected BigQuery."""
+
+        async def mock_query_mentions(
+            global_event_id: int,
+            columns: list[str] | None = None,
+            date_range: object | None = None,
+            limit: int | None = None,
+        ) -> AsyncIterator[dict[str, object]]:
+            row = {
+                "GLOBALEVENTID": global_event_id,
+                "MentionTimeDate": "20240101",
+                "MentionSourceName": "test source",
+            }
+            yield row if columns is None else {name: row[name] for name in columns}
+
+        mock_bigquery_source.query_mentions = mock_query_mentions
+        date_filter = EventFilter(date_range=event_filter.date_range)
+        fetcher = DataFetcher(
+            file_source=mock_file_source,
+            bigquery_source=mock_bigquery_source,
+        )
+
+        mentions = [
+            mention
+            async for mention in fetcher.fetch_mentions(
+                123,
+                date_filter,
+                use_bigquery=use_bigquery,
+                columns=["GLOBALEVENTID"],
+            )
+        ]
+
+        assert mentions == [{"GLOBALEVENTID": 123}]
+        mock_file_source.get_files_for_date_range.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_fetch_mentions_file_errors_do_not_fallback_to_bigquery(
+        self,
+        mock_file_source: MagicMock,
+        mock_bigquery_source: MagicMock,
+        event_filter: EventFilter,
+    ) -> None:
+        """File failures never trigger an implicit paid query."""
+        date_filter = EventFilter(date_range=event_filter.date_range)
+        mock_file_source.get_files_for_date_range = AsyncMock(
+            side_effect=APIUnavailableError("archive unavailable"),
+        )
+        mock_bigquery_source.query_mentions = AsyncMock()
+        fetcher = DataFetcher(
+            file_source=mock_file_source,
+            bigquery_source=mock_bigquery_source,
+            fallback_enabled=True,
+            error_policy="raise",
+        )
+
+        with pytest.raises(APIUnavailableError, match="archive unavailable"):
+            async for _ in fetcher.fetch_mentions(
+                123,
+                date_filter,
+                use_bigquery=False,
+            ):
+                pass
+
+        mock_bigquery_source.query_mentions.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_fetch_mentions_rejects_translation_filter_for_bigquery(
+        self,
+        mock_file_source: MagicMock,
+        mock_bigquery_source: MagicMock,
+        event_filter: EventFilter,
+    ) -> None:
+        """BigQuery cannot honor the archive translation selector."""
+        date_filter = EventFilter(
+            date_range=event_filter.date_range,
+            include_translated=False,
+        )
+        fetcher = DataFetcher(
+            file_source=mock_file_source,
+            bigquery_source=mock_bigquery_source,
+        )
+
+        with pytest.raises(ValueError, match="include_translated=False"):
+            async for _ in fetcher.fetch_mentions(
+                123,
+                date_filter,
+                use_bigquery=True,
+            ):
+                pass
+
+        mock_bigquery_source.query_mentions.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_fetch_mentions_rejects_event_only_filters_before_io(
+        self,
+        mock_file_source: MagicMock,
+        event_filter: EventFilter,
+    ) -> None:
+        """Event-only predicates cannot be silently ignored for Mentions."""
+        with pytest.raises(ValueError, match="actor1_country"):
+            async for _ in DataFetcher(file_source=mock_file_source).fetch_mentions(
+                123,
+                event_filter,
+                use_bigquery=False,
+            ):
+                pass
+
+        mock_file_source.get_files_for_date_range.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_fetch_mentions_zero_limit_skips_io_and_negative_fails(
+        self,
+        mock_file_source: MagicMock,
+        event_filter: EventFilter,
+    ) -> None:
+        """Limits are validated before file or BigQuery work begins."""
+        date_filter = EventFilter(date_range=event_filter.date_range)
+        fetcher = DataFetcher(file_source=mock_file_source)
+
+        assert [
+            mention
+            async for mention in fetcher.fetch_mentions(
+                None,
+                date_filter,
+                use_bigquery=False,
+                limit=0,
+            )
+        ] == []
+        mock_file_source.get_files_for_date_range.assert_not_called()
+
+        with pytest.raises(ValueError, match="limit must be >= 0"):
+            async for _ in fetcher.fetch_mentions(
+                None,
+                date_filter,
+                use_bigquery=False,
+                limit=-1,
+            ):
+                pass
 
     @pytest.mark.asyncio
     async def test_fetch_ngrams(

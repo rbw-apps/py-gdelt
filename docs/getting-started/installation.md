@@ -14,7 +14,7 @@ pip install gdelt-py
 ```
 
 This installs the core library with support for:
-- Events and GKG endpoints, plus raw Mentions files
+- Events, Mentions and GKG file queries
 - NGrams endpoint
 - All REST APIs (DOC, GEO, Context, TV, TVAI)
 - Lookup tables
@@ -32,7 +32,7 @@ pip install 'gdelt-py[bigquery]'
 This adds:
 - `google-cloud-bigquery>=3.0`
 - Ability to query GDELT BigQuery datasets
-- Automatic fallback when file sources fail
+- Optional fallback for Events and GKG when file requests fail
 
 ### Pandas Integration
 

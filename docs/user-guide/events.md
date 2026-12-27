@@ -121,12 +121,48 @@ Available strategies:
 
 ## Mentions
 
-The high-level Mentions endpoint needs BigQuery credentials. To read bulk mentions without BigQuery, use `FileSource` with `file_type="mentions"` and parse the downloads with `MentionsParser`.
+Each mention links a source document to an event. Omit the event ID to stream all mentions in a date range from public GDELT v2 files. The base installation is enough, with no Google packages or credentials.
+
+```python
+from datetime import date
+from py_gdelt import GDELTClient
+from py_gdelt.filters import DateRange, EventFilter
+
+window = EventFilter(
+    date_range=DateRange(start=date(2024, 1, 1)),
+    include_translated=False,
+)
+
+async with GDELTClient() as client:
+    async for mention in client.mentions.stream(filter_obj=window):
+        if mention.confidence >= 80:
+            print(mention.global_event_id, mention.source_name)
+```
+
+The date range selects files by UTC publication date, including the entire end date. Omit `end` for a single day. Translated files are included by default. Mentions rejects actor, location, CAMEO and tone filters because those fields belong to Events.
+
+Pass a global event ID to keep only matching rows. Set `use_bigquery=False` to guarantee a file query even when the client has a BigQuery project. The client downloads whole archives and filters locally, so a rare ID can require scanning the entire window. A `limit` counts matches. Use `query` for a batch that fits in memory.
 
 ```python
 async with GDELTClient() as client:
-    mentions = await client.mentions.query(123456789, event_filter)
+    result = await client.mentions.query(1149200539, window, use_bigquery=False, limit=10)
+    for mention in result:
+        print(mention.mention_time, mention.identifier)
 ```
+
+In synchronous code, use `with GDELTClient() as client` and call `query_sync` or `stream_sync` with the same arguments. If you stop a stream early, use `contextlib.aclosing` for async streams or `contextlib.closing` for sync streams to release pending downloads promptly.
+
+### Choosing a Mentions source
+
+| Request | Default source | `use_bigquery=False` | `use_bigquery=True` |
+| --- | --- | --- | --- |
+| Bulk, no ID | Files | Files | Requires an ID |
+| Event ID, no BigQuery source | Files | Files | Configuration error |
+| Event ID, BigQuery configured | BigQuery | Files | BigQuery |
+
+**BigQuery charges may apply to event lookups.** Existing calls with an ID and a configured BigQuery source keep using BigQuery, including calls with `columns` for projected dictionaries. Use `use_bigquery=True` to require BigQuery. Only file queries support `include_translated=False`.
+
+Mentions never retries a failed file request through BigQuery. If a listed archive is missing, a download fails, or the parser finds a malformed row, the query raises an error. A stream may already have yielded some rows when the error occurs.
 
 ## Analytics (BigQuery)
 
@@ -220,7 +256,7 @@ See the [Analytics API Reference](../api/analytics.md) for full details.
 
 ## BigQuery Fallback
 
-By default, a download outage raises an exception. Configure BigQuery to retry there if the file source fails before it yields any rows. Once the file source has yielded rows, the query raises on failure to avoid replaying the same events. BigQuery usage may incur charges.
+For Events, a download outage raises an exception by default. Configure BigQuery to retry there if the file source fails before it yields any rows. Once the file source has yielded rows, the query raises on failure to avoid replaying the same events. BigQuery usage may incur charges.
 
 ```python
 settings = GDELTSettings(

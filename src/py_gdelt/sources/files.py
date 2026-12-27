@@ -426,11 +426,12 @@ class FileSource:
         else:
             return content
 
-    async def download_and_extract(self, url: str) -> bytes:
+    async def download_and_extract(self, url: str, *, strict_archive: bool = False) -> bytes:
         """Download and extract ZIP/GZ file, return decompressed content.
 
         Args:
             url: URL to download (must be .zip or .gz)
+            strict_archive: Require exactly one data file in a ZIP archive.
 
         Returns:
             Decompressed file content
@@ -445,7 +446,9 @@ class FileSource:
         try:
             # Determine compression type from URL
             if url.endswith(".zip"):
-                decompressed_data = self._extract_zip(compressed_data)
+                decompressed_data = self._extract_zip(
+                    compressed_data, strict_archive=strict_archive
+                )
             elif url.endswith(".gz"):
                 decompressed_data = self._extract_gzip(compressed_data)
             else:
@@ -477,6 +480,7 @@ class FileSource:
         *,
         max_concurrent: int | None = None,
         raise_on_error: bool = False,
+        strict_archive: bool = False,
     ) -> AsyncIterator[tuple[str, bytes]]:
         """Stream downloads with bounded memory via sliding window.
 
@@ -489,6 +493,8 @@ class FileSource:
             raise_on_error: Re-raise download and extraction failures. Missing
                 files (HTTP 404) remain ignored because GDELT has gaps in its
                 published time slots.
+            strict_archive: Propagate all failures, including HTTP 404 responses,
+                and require each ZIP to contain exactly one file.
 
         Yields:
             tuple[str, bytes]: Tuple of (url, decompressed_data) for each successful download
@@ -509,7 +515,9 @@ class FileSource:
             if (url := next(url_iter, None)) is not None:
                 pending.add(
                     asyncio.create_task(
-                        self._safe_download_and_extract(url, raise_on_error=raise_on_error),
+                        self._safe_download_and_extract(
+                            url, raise_on_error=raise_on_error, strict_archive=strict_archive
+                        ),
                     ),
                 )
 
@@ -554,6 +562,7 @@ class FileSource:
         url: str,
         *,
         raise_on_error: bool = False,
+        strict_archive: bool = False,
     ) -> tuple[str, bytes] | None:
         """Download and extract file with error handling (firewall pattern).
 
@@ -563,10 +572,14 @@ class FileSource:
         Args:
             url: URL to download
             raise_on_error: Re-raise failures other than missing files.
+            strict_archive: Propagate all failures and require single-file ZIPs.
 
         Returns:
             Tuple of (url, data) if successful, None if failed
         """
+        if strict_archive:
+            return url, await self.download_and_extract(url, strict_archive=True)
+
         try:
             data = await self.download_and_extract(url)
         except APIError as e:
@@ -594,21 +607,25 @@ class FileSource:
         else:
             return url, data
 
-    def _extract_zip(self, compressed_data: bytes) -> bytes:
+    def _extract_zip(self, compressed_data: bytes, *, strict_archive: bool = False) -> bytes:
         """Extract ZIP file.
 
         Args:
             compressed_data: ZIP file bytes
+            strict_archive: Require exactly one data file.
 
         Returns:
             Decompressed content
 
         Raises:
-            DataError: If ZIP contains no files
+            DataError: If ZIP contains no files or violates the single-file requirement.
         """
         with zipfile.ZipFile(io.BytesIO(compressed_data)) as zf:
             # GDELT files should contain exactly one file
             names = zf.namelist()
+            if strict_archive and (len(names) != 1 or zf.getinfo(names[0]).is_dir()):
+                msg = "Expected exactly one file in the ZIP archive"
+                raise DataError(msg)
             if len(names) != 1:
                 logger.warning("ZIP file contains %d files (expected 1): %s", len(names), names)
                 if len(names) == 0:
