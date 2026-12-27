@@ -1,9 +1,9 @@
 # gdelt-py
 
-[![CI](https://github.com/RBozydar/py-gdelt/workflows/CI/badge.svg)](https://github.com/RBozydar/py-gdelt/actions/workflows/ci.yml)
+[![CI](https://github.com/rbw-apps/py-gdelt/actions/workflows/ci.yml/badge.svg)](https://github.com/rbw-apps/py-gdelt/actions/workflows/ci.yml)
 [![PyPI version](https://badge.fury.io/py/gdelt-py.svg)](https://badge.fury.io/py/gdelt-py)
 [![Python Versions](https://img.shields.io/pypi/pyversions/gdelt-py.svg)](https://pypi.org/project/gdelt-py/)
-[![License](https://img.shields.io/github/license/RBozydar/py-gdelt.svg)](https://github.com/RBozydar/py-gdelt/blob/main/LICENSE)
+[![License](https://img.shields.io/github/license/rbw-apps/py-gdelt.svg)](https://github.com/rbw-apps/py-gdelt/blob/main/LICENSE)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 [![Type checked: mypy](https://img.shields.io/badge/type%20checked-mypy-blue.svg)](http://mypy-lang.org/)
 
@@ -65,7 +65,7 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
-For time series and comparisons, see [BigQuery analytics](https://rbozydar.github.io/py-gdelt/user-guide/events/#analytics-bigquery). The [Parquet example](https://github.com/RBozydar/py-gdelt/blob/main/examples/parquet_export.py) converts downloaded files for offline analysis.
+For time series and comparisons, see [BigQuery analytics](https://rbw-apps.github.io/py-gdelt/user-guide/events/#analytics-bigquery). The [Parquet example](https://github.com/rbw-apps/py-gdelt/blob/main/examples/parquet_export.py) converts downloaded files for offline analysis.
 
 ## Data Sources Covered
 
@@ -82,7 +82,7 @@ For time series and comparisons, see [BigQuery analytics](https://rbozydar.githu
 
 ### REST APIs
 - **DOC 2.0** - Full-text article search and discovery
-- **GEO 2.0** - The upstream route currently returns HTTP 404. Use [GKG locations](https://rbozydar.github.io/py-gdelt/getting-started/quickstart/#article-locations) for places mentioned in documents.
+- **GEO 2.0** - The upstream route currently returns HTTP 404. Use [GKG locations](https://rbw-apps.github.io/py-gdelt/getting-started/quickstart/#article-locations) for places mentioned in documents.
 - **Context 2.0** - Sentence-level contextual search
 - **TV 2.0** - Television news closed caption search
 - **TV AI 2.0** - AI-enhanced visual TV search (labels, OCR, faces)
@@ -192,11 +192,11 @@ async with GDELTClient(settings=settings) as client:
 
 ## Documentation
 
-Full documentation available at: https://rbozydar.github.io/py-gdelt/
+Full documentation available at: https://rbw-apps.github.io/py-gdelt/
 
 ## Contributing
 
-Contributions are welcome! See [Contributing Guide](https://github.com/RBozydar/py-gdelt/blob/main/CONTRIBUTING.md) for details.
+Contributions are welcome! See [Contributing Guide](https://github.com/rbw-apps/py-gdelt/blob/main/CONTRIBUTING.md) for details.
 
 ## License
 
@@ -204,7 +204,7 @@ MIT License - see [LICENSE](LICENSE) file for details.
 
 ## Links
 
-- [GitHub Repository](https://github.com/RBozydar/py-gdelt)
+- [GitHub Repository](https://github.com/rbw-apps/py-gdelt)
 - [PyPI Package](https://pypi.org/project/gdelt-py/)
-- [Documentation](https://rbozydar.github.io/py-gdelt/)
+- [Documentation](https://rbw-apps.github.io/py-gdelt/)
 - [GDELT Project](https://www.gdeltproject.org/)

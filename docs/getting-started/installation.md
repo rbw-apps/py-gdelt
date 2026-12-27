@@ -69,7 +69,7 @@ For contributing to py-gdelt:
 
 ```bash
 # Clone the repository
-git clone https://github.com/RBozydar/py-gdelt.git
+git clone https://github.com/rbw-apps/py-gdelt.git
 cd py-gdelt
 
 # Install development dependencies

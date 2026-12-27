@@ -30,10 +30,10 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Information Analysis",
 ]
 [project.urls]
-Homepage = "https://github.com/RBozydar/py-gdelt"
-Documentation = "https://github.com/RBozydar/py-gdelt#readme"
-Repository = "https://github.com/RBozydar/py-gdelt"
-Issues = "https://github.com/RBozydar/py-gdelt/issues"
+Homepage = "https://github.com/rbw-apps/py-gdelt"
+Documentation = "https://rbw-apps.github.io/py-gdelt/"
+Repository = "https://github.com/rbw-apps/py-gdelt"
+Issues = "https://github.com/rbw-apps/py-gdelt/issues"
 
 [build-system]
 requires = ["uv_build>=0.9.8,<0.12.0"]

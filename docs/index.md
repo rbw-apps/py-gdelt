@@ -154,6 +154,6 @@ MIT License - see LICENSE file for details.
 
 ## Links
 
-- [GitHub Repository](https://github.com/RBozydar/py-gdelt)
+- [GitHub Repository](https://github.com/rbw-apps/py-gdelt)
 - [GDELT Project](https://www.gdeltproject.org/)
 - [GDELT Documentation](https://blog.gdeltproject.org/gdelt-2-0-our-global-world-in-realtime/)

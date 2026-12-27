@@ -6,7 +6,7 @@ Contributions to py-gdelt are welcome!
 
 ```bash
 # Clone repository
-git clone https://github.com/RBozydar/py-gdelt.git
+git clone https://github.com/rbw-apps/py-gdelt.git
 cd py-gdelt
 
 # Install development dependencies
