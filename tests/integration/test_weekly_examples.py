@@ -10,6 +10,7 @@ import runpy
 from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock, call
 
 import pytest
 import respx
@@ -24,6 +25,40 @@ if TYPE_CHECKING:
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 DATA_ROOT = "https://data.gdeltproject.org/gdeltv2/"
+
+
+def _track_downloads(monkeypatch: pytest.MonkeyPatch, requested: Counter[str]) -> Counter[str]:
+    """Count nonempty downloads for the slots selected by the weekly runner."""
+    received: Counter[str] = Counter()
+    download = FileSource.download_and_extract
+
+    async def checked_download(
+        source: FileSource, url: str, *args: object, **kwargs: object
+    ) -> bytes:
+        assert url in requested
+        data = await download(source, url, *args, **kwargs)
+        if data.strip():
+            received[url] += 1
+        return data
+
+    monkeypatch.setattr(FileSource, "download_and_extract", checked_download)
+    return received
+
+
+@pytest.mark.asyncio
+async def test_weekly_download_preserves_archive_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep ordinary downloads compatible and strict Mentions archive checks enabled."""
+    source = FileSource()
+    url = f"{DATA_ROOT}20240101000000.mentions.CSV.zip"
+    download = AsyncMock(side_effect=[b" ", b"row"])
+    monkeypatch.setattr(FileSource, "download_and_extract", download)
+    received = _track_downloads(monkeypatch, Counter({url: 2}))
+
+    await source.download_and_extract(url)
+    await source.download_and_extract(url, strict_archive=True)
+
+    assert download.await_args_list == [call(source, url), call(source, url, strict_archive=True)]
+    assert received == {url: 1}
 
 
 @pytest.mark.integration
@@ -58,8 +93,7 @@ def test_weekly_example(script: str, tmp_path: Path, monkeypatch: pytest.MonkeyP
         monkeypatch.setattr(BigQuerySource, "__init__", require_credentials)
 
     requested: Counter[str] = Counter()
-    received: Counter[str] = Counter()
-    download = FileSource.download_and_extract
+    received = _track_downloads(monkeypatch, requested)
 
     async def single_slot(
         source: FileSource,
@@ -76,15 +110,7 @@ def test_weekly_example(script: str, tmp_path: Path, monkeypatch: pytest.MonkeyP
         requested[url] += 1
         return [url]
 
-    async def checked_download(source: FileSource, url: str) -> bytes:
-        assert url in requested
-        data = await download(source, url)
-        if data.strip():
-            received[url] += 1
-        return data
-
     monkeypatch.setattr(FileSource, "get_files_for_date_range", single_slot)
-    monkeypatch.setattr(FileSource, "download_and_extract", checked_download)
     with respx.mock(assert_all_called=True) as router:
         if script == "async_concurrent_example.py":
             router.get(DocEndpoint.BASE_URL).respond(
