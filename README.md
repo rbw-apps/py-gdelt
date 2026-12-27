@@ -71,7 +71,7 @@ For time series and comparisons, see [BigQuery analytics](https://rbw-apps.githu
 
 ### File-Based Endpoints
 - **Events** - Structured event data (who did what to whom, when, where)
-- **Mentions** - Event lookups via BigQuery, bulk downloads via FileSource
+- **Mentions** - [Stream bulk files or filter by event ID](docs/user-guide/events.md#mentions) without credentials. BigQuery is optional for event lookups.
 - **GKG** - Global Knowledge Graph (themes, entities, tone, quotations)
 - **NGrams** - Word and phrase occurrences in articles (Jan 2020+)
 - **VGKG** - Visual GKG (image annotations via Cloud Vision API)
@@ -121,7 +121,7 @@ For time series and comparisons, see [BigQuery analytics](https://rbw-apps.githu
 | **TV chyrons** 🏗️ | LowerThird | - | - | Aug 2017+ | - |
 | **Events v2** | - | ✓ | ✓ | Feb 2015+ | ✓ |
 | **Events v1** | - | ✓ | ✓ | 1979 - Feb 2015 | ✓ |
-| **Mentions** | - | ✓ | ✓ | Feb 2015+ | ✓ |
+| **Mentions** | - | ✓ | ✓ | Feb 2015+ | - |
 | **GKG v2** | - | ✓ | ✓ | Feb 2015+ | ✓ |
 | **GKG v1** | - | ✓ | ✓ | Apr 2013 - Feb 2015 | ✓ |
 | **Web NGrams** | - | ✓ | ✓ | Jan 2020+ | ✓ |

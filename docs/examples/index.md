@@ -9,6 +9,7 @@ Located in `examples/` directory:
 ### Core Client
 - `basic_client_usage.py` - Comprehensive client usage
 - `events_endpoint_example.py` - Events queries
+- `query_mentions.py` - Sample event mentions from public files
 - `gkg_example.py` - GKG data access
 - `ngrams_example.py` - NGrams queries
 - `download_gdelt_files.py` - File downloading
@@ -19,7 +20,6 @@ Located in `examples/` directory:
 - `tv_api_example.py` - TV and TVAI APIs
 
 ### BigQuery
-- `query_mentions.py` - Mentions via BigQuery
 - `bigquery_example.py` - General BigQuery usage
 
 ## Jupyter Notebooks

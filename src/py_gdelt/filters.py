@@ -39,6 +39,31 @@ __all__ = [
 ]
 
 
+def _validate_mentions_filter(filter_obj: object) -> None:
+    """Reject EventFilter fields that have no meaning for Mentions records."""
+    if not isinstance(filter_obj, EventFilter):
+        msg = "Mentions queries require an EventFilter"
+        raise TypeError(msg)
+    unsupported = tuple(
+        name
+        for name in (
+            "actor1_country",
+            "actor2_country",
+            "event_code",
+            "event_root_code",
+            "event_base_code",
+            "min_tone",
+            "max_tone",
+            "action_country",
+        )
+        if getattr(filter_obj, name) is not None
+    )
+    if unsupported:
+        fields = ", ".join(unsupported)
+        msg = f"Mentions queries do not support EventFilter fields: {fields}"
+        raise ValueError(msg)
+
+
 class DateRange(BaseModel):
     """Date range filter with validation.
 
@@ -75,9 +100,12 @@ class DateRange(BaseModel):
 class EventFilter(BaseModel):
     """Filter for Events/Mentions queries.
 
-    All filter fields work with both file downloads and BigQuery:
+    Event filter fields work with both file downloads and BigQuery for Events:
     - File source: Filters applied client-side after download
     - BigQuery: Filters applied server-side for efficiency
+
+    Mentions file queries use only ``date_range`` and ``include_translated``.
+    Mentions event IDs are supplied separately by the Mentions endpoint.
 
     Country codes (actor1_country, actor2_country, action_country) accept
     both FIPS and ISO3 formats and are normalized to FIPS automatically.

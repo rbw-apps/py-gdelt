@@ -14,7 +14,7 @@ This page describes the high-level architecture of gdelt-py and how it manages m
 │  └─────────┘ └─────────┘ └─────────┘ └─────────┘ └───────────┘ │
 │  ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌───────────┐ │
 │  │ events  │ │mentions │ │   gkg   │ │ ngrams  │ │  lookups  │ │
-│  │ (Both)  │ │  (BQ)   │ │ (Both)  │ │ (Files) │ │ (Bundled) │ │
+│  │ (Both)  │ │ (Both)  │ │ (Both)  │ │ (Files) │ │ (Bundled) │ │
 │  └─────────┘ └─────────┘ └─────────┘ └─────────┘ └───────────┘ │
 └─────────────────────────────────────────────────────────────────┘
                               │
@@ -35,7 +35,7 @@ The client creates endpoints on first access. Each endpoint uses the sources lis
 | --- | --- |
 | `doc`, `geo`, `context`, `tv`, `tv_ai` | Each uses its own REST API. See [current availability](user-guide/rest-apis.md). |
 | `events`, `gkg` | Raw files by default, with optional BigQuery access |
-| `mentions` | BigQuery for event lookups. Use `FileSource` for bulk files. |
+| `mentions` | [Bulk files](user-guide/events.md#mentions). Event lookups use BigQuery when configured unless you choose files. |
 | `ngrams` | Raw files |
 | `lookups` | Bundled reference data |
 

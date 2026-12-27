@@ -835,6 +835,24 @@ class TestStreamFiles:
         assert results == []
 
     @pytest.mark.asyncio
+    async def test_stream_files_strict_archive_rejects_multiple_members(
+        self,
+        file_source: FileSource,
+    ) -> None:
+        """Only callers opting into strict archive validation reject extra members."""
+        url = "https://data.gdeltproject.org/gdeltv2/20240101000000.mentions.CSV.zip"
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("first.CSV", b"first")
+            archive.writestr("second.CSV", b"second")
+
+        with respx.mock:
+            respx.get(url).respond(content=buffer.getvalue())
+            with pytest.raises(DataError, match="exactly one file"):
+                await anext(file_source.stream_files([url], strict_archive=True))
+            assert await file_source.download_and_extract(url) == b"first"
+
+    @pytest.mark.asyncio
     async def test_stream_files_strict_mode_propagates_corrupt_archive(
         self,
         file_source: FileSource,

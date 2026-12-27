@@ -2,6 +2,7 @@
 
 import pytest
 
+from py_gdelt.exceptions import DataError
 from py_gdelt.models._internal import _RawMention
 from py_gdelt.parsers.mentions import MentionsParser
 
@@ -154,6 +155,49 @@ class TestMentionsParser:
 
         assert len(mentions) == 0
         assert "Failed to decode mentions data as UTF-8" in caplog.text
+
+    def test_parse_strict_rejects_malformed_rows(self, parser: MentionsParser) -> None:
+        """Strict archive parsing fails instead of silently dropping a row."""
+        with pytest.raises(DataError, match="expected 16 columns, got 5"):
+            list(parser.parse(b"222\t20240104110000\t20240104110500\t2\tBBC\n", strict=True))
+
+    def test_parse_strict_rejects_invalid_global_event_id(self, parser: MentionsParser) -> None:
+        """Strict archive parsing rejects rows that cannot identify an event."""
+        row = b"bad\t20240104110000\t20240104110500\t2\tBBC\turl\t1\t0\t0\t0\t1\t90\t1000\t0\t\t"
+        with pytest.raises(DataError, match="Invalid GlobalEventID"):
+            list(parser.parse(row, strict=True))
+
+    @pytest.mark.parametrize(
+        ("column", "value"),
+        [
+            (3, b"bad"),
+            (6, b"?"),
+            (8, b"x"),
+            (10, b"2"),
+            (11, b""),
+            (11, b"bad"),
+            (12, b"long"),
+            (13, b"bad"),
+            (13, b"NaN"),
+        ],
+    )
+    def test_strict_numeric_fields(self, parser: MentionsParser, column: int, value: bytes) -> None:
+        """Invalid numbers must not become default values in public mentions."""
+        fields = b"123\t20240104110000\t20240104110500\t2\tBBC\turl\t1\t-1\t\t0\t1\t90\t1000\t0\t\t".split(
+            b"\t"
+        )
+        fields[column] = value
+        with pytest.raises(DataError, match="line 1"):
+            list(parser.parse(b"\t".join(fields), strict=True))
+
+    def test_strict_normalizes_id_and_preserves_offsets(self, parser: MentionsParser) -> None:
+        """Filtering matches numeric IDs even if a file uses leading zeros."""
+        row = b"00123\t20240104110000\t20240104110500\t2\tBBC\turl\t1\t-1\t\t0\t1\t90\t\t\t\t"
+        mention = next(parser.parse(row, strict=True))
+        assert mention.global_event_id == "123"
+        assert mention.actor1_char_offset == "-1"
+        assert mention.actor2_char_offset == ""
+        assert next(parser.parse(row)).global_event_id == "00123"
 
     def test_parse_mention_types(self, parser: MentionsParser) -> None:
         """Test parsing different mention types (1=Web, 2=Citation, 3=Core, 4=Dtic, 5=Translation)."""
