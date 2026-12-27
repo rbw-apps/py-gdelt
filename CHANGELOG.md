@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.15](https://github.com/rbw-apps/py-gdelt/compare/gdelt-py-v0.1.14...gdelt-py-v0.1.15) (2026-12-27)
+
+
+### Features
+
+* support bulk and event-specific mentions from public files ([#152](https://github.com/rbw-apps/py-gdelt/issues/152)) ([705610d](https://github.com/rbw-apps/py-gdelt/commit/705610d42a8ba40020a978fc517c8b2628a0e308))
+
+
+### Bug Fixes
+
+* bound weekly examples and surface verification failures ([#151](https://github.com/rbw-apps/py-gdelt/issues/151)) ([f67780e](https://github.com/rbw-apps/py-gdelt/commit/f67780ea0d0ad4c162b09656a5402ac078de9a10))
+* verify release versions and gate tag-pinned PyPI uploads ([#147](https://github.com/rbw-apps/py-gdelt/issues/147)) ([03cbe9d](https://github.com/rbw-apps/py-gdelt/commit/03cbe9d05482ed4a1b96517ca86d024d9f15cc2e))
+
 ## [0.1.14](https://github.com/rbw-apps/py-gdelt/compare/gdelt-py-v0.1.13...gdelt-py-v0.1.14) (2026-12-26)
 
 
