@@ -15,12 +15,14 @@ import asyncio
 import time
 from datetime import date, timedelta
 
+import httpx
+
 from py_gdelt import GDELTClient
-from py_gdelt.exceptions import APIError, DataError, RateLimitError
+from py_gdelt.exceptions import APIError, APIUnavailableError, RateLimitError
 from py_gdelt.filters import DateRange, DocFilter, EventFilter
 
 
-async def sequential_example() -> None:
+async def sequential_example() -> float:
     """Demonstrate sequential API calls (slower approach)."""
     print("=" * 60)
     print("Sequential API Calls (One at a Time)")
@@ -31,20 +33,14 @@ async def sequential_example() -> None:
 
         start_time = time.perf_counter()
 
-        results = []
         for query in queries:
-            try:
-                doc_filter = DocFilter(
-                    query=query,
-                    timespan="24h",
-                    max_results=5,
-                )
-                articles = await client.doc.query(doc_filter)
-                results.append((query, len(articles)))
-                print(f"  '{query}': {len(articles)} articles")
-            except APIError as e:
-                print(f"  '{query}': API error - {e}")
-                results.append((query, 0))
+            doc_filter = DocFilter(
+                query=query,
+                timespan="24h",
+                max_results=5,
+            )
+            articles = await client.doc.query(doc_filter)
+            print(f"  '{query}': {len(articles)} articles")
 
         elapsed = time.perf_counter() - start_time
         print(f"\nSequential execution time: {elapsed:.2f}s")
@@ -62,17 +58,13 @@ async def concurrent_example() -> float:
 
         async def search_articles(query: str) -> tuple[str, int]:
             """Search for articles with a specific query."""
-            try:
-                doc_filter = DocFilter(
-                    query=query,
-                    timespan="24h",
-                    max_results=5,
-                )
-                articles = await client.doc.query(doc_filter)
-                return (query, len(articles))
-            except APIError as e:
-                print(f"  API error for '{query}': {e}")
-                return (query, 0)
+            doc_filter = DocFilter(
+                query=query,
+                timespan="24h",
+                max_results=5,
+            )
+            articles = await client.doc.query(doc_filter)
+            return (query, len(articles))
 
         start_time = time.perf_counter()
 
@@ -86,11 +78,10 @@ async def concurrent_example() -> float:
 
         # Process results
         for result in results:
-            if isinstance(result, Exception):
-                print(f"  Error: {result}")
-            else:
-                query, count = result
-                print(f"  '{query}': {count} articles")
+            if isinstance(result, BaseException):
+                raise result
+            query, count = result
+            print(f"  '{query}': {count} articles")
 
         print(f"\nConcurrent execution time: {elapsed:.2f}s")
         return elapsed
@@ -107,28 +98,22 @@ async def multi_endpoint_concurrent() -> None:
 
         async def get_events() -> str:
             """Query events endpoint."""
-            try:
-                event_filter = EventFilter(
-                    date_range=DateRange(start=yesterday, end=yesterday),
-                    actor1_country="USA",
-                )
-                events = await client.events.query(event_filter)
-                return f"Events: {len(events)} records"
-            except (DataError, APIError) as e:
-                return f"Events: Error - {e}"
+            event_filter = EventFilter(
+                date_range=DateRange(start=yesterday, end=yesterday),
+                actor1_country="USA",
+            )
+            events = await client.events.query(event_filter)
+            return f"Events: {len(events)} records"
 
         async def get_doc_articles() -> str:
             """Query DOC API for articles."""
-            try:
-                doc_filter = DocFilter(
-                    query="international relations",
-                    timespan="24h",
-                    max_results=10,
-                )
-                articles = await client.doc.query(doc_filter)
-                return f"Articles: {len(articles)} results"
-            except (RateLimitError, APIError) as e:
-                return f"Articles: Error - {e}"
+            doc_filter = DocFilter(
+                query="international relations",
+                timespan="24h",
+                max_results=10,
+            )
+            articles = await client.doc.query(doc_filter)
+            return f"Articles: {len(articles)} results"
 
         async def get_geo_points() -> str:
             """Query GEO API for geographic data."""
@@ -137,10 +122,19 @@ async def multi_endpoint_concurrent() -> None:
                     query="earthquake",
                     max_points=50,
                 )
-                points = geo_result.features if hasattr(geo_result, "features") else []
-                return f"Geo points: {len(points)} locations"
-            except (RateLimitError, APIError) as e:
-                return f"Geo: Error - {e}"
+            except APIUnavailableError as exc:
+                cause = exc.__cause__
+                while cause is not None:
+                    if (
+                        isinstance(cause, httpx.HTTPStatusError)
+                        and cause.response.status_code == 404
+                        and str(cause.request.url.copy_with(query=None))
+                        == "https://api.gdeltproject.org/api/v2/geo/geo"
+                    ):
+                        return f"UNAVAILABLE: {exc}"
+                    cause = cause.__cause__
+                raise
+            return f"Geo points: {len(geo_result.points)} locations"
 
         start_time = time.perf_counter()
 
@@ -156,10 +150,9 @@ async def multi_endpoint_concurrent() -> None:
 
         print("\nResults from concurrent endpoint queries:")
         for result in results:
-            if isinstance(result, Exception):
-                print(f"  Error: {result}")
-            else:
-                print(f"  {result}")
+            if isinstance(result, BaseException):
+                raise result
+            print(result)
 
         print(f"\nTotal time for 3 endpoints: {elapsed:.2f}s")
 
@@ -177,16 +170,12 @@ async def batched_concurrent_queries() -> None:
 
         async def get_events_for_date(query_date: date) -> tuple[date, int]:
             """Get event count for a specific date."""
-            try:
-                event_filter = EventFilter(
-                    date_range=DateRange(start=query_date, end=query_date),
-                    actor1_country="RUS",
-                )
-                events = await client.events.query(event_filter)
-                return (query_date, len(events))
-            except (DataError, APIError) as e:
-                print(f"  {query_date}: Error - {e}")
-                return (query_date, 0)
+            event_filter = EventFilter(
+                date_range=DateRange(start=query_date, end=query_date),
+                actor1_country="RUS",
+            )
+            events = await client.events.query(event_filter)
+            return (query_date, len(events))
 
         # Process in batches of 3 to be rate-limit friendly
         batch_size = 3
@@ -204,12 +193,11 @@ async def batched_concurrent_queries() -> None:
             )
 
             for result in batch_results:
-                if isinstance(result, Exception):
-                    print(f"  Error: {result}")
-                else:
-                    query_date, count = result
-                    print(f"  {query_date}: {count} events")
-                    all_results.append(result)
+                if isinstance(result, BaseException):
+                    raise result
+                query_date, count = result
+                print(f"  {query_date}: {count} events")
+                all_results.append(result)
 
             # Small delay between batches to be respectful to the API
             if i + batch_size < len(dates):
@@ -229,42 +217,27 @@ async def error_handling_patterns() -> None:
     print("=" * 60)
 
     async with GDELTClient() as client:
-
-        async def safe_query(query: str) -> dict:
-            """Wrap query in comprehensive error handling."""
-            try:
-                doc_filter = DocFilter(
-                    query=query,
-                    timespan="24h",
-                    max_results=5,
-                )
-                articles = await client.doc.query(doc_filter)
-                return {"query": query, "status": "success", "count": len(articles)}
-            except RateLimitError as e:
-                return {
-                    "query": query,
-                    "status": "rate_limited",
-                    "retry_after": e.retry_after,
-                }
-            except APIError as e:
-                return {"query": query, "status": "api_error", "error": str(e)}
-            except Exception as e:
-                return {"query": query, "status": "unexpected_error", "error": str(e)}
-
         queries = ["technology", "politics", "science", "sports"]
-
-        results = await asyncio.gather(*[safe_query(q) for q in queries])
+        results = await asyncio.gather(
+            *(client.doc.query(DocFilter(query=q, timespan="24h", max_results=5)) for q in queries),
+            return_exceptions=True,
+        )
 
         print("\nResults with structured error handling:")
-        for result in results:
-            status = result["status"]
-            query = result["query"]
-            if status == "success":
-                print(f"  '{query}': {result['count']} articles")
-            elif status == "rate_limited":
-                print(f"  '{query}': Rate limited (retry after {result.get('retry_after')}s)")
+        failures = []
+        for query, result in zip(queries, results, strict=True):
+            if isinstance(result, RateLimitError):
+                print(f"UNAVAILABLE: DOC rate limit for '{query}'. {result}")
+            elif isinstance(result, APIError):
+                print(f"  '{query}': API error - {result}")
+                failures.append(result)
+            elif isinstance(result, BaseException):
+                raise result
             else:
-                print(f"  '{query}': {status} - {result.get('error', 'Unknown')}")
+                print(f"  '{query}': {len(result)} articles")
+        if failures:
+            message = "DOC queries failed"
+            raise ExceptionGroup(message, failures)
 
 
 async def main() -> None:

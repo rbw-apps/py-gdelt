@@ -17,7 +17,7 @@ from anyio import Path as AsyncPath
 
 from py_gdelt import GDELTClient
 from py_gdelt.config import GDELTSettings
-from py_gdelt.exceptions import APIError, DataError, RateLimitError
+from py_gdelt.exceptions import APIError, RateLimitError
 from py_gdelt.filters import DateRange, DocFilter, EventFilter
 
 
@@ -39,24 +39,16 @@ async def basic_usage() -> None:
         )
 
         # Query a small sample
-        try:
-            result = await client.events.query(event_filter)
-            print(f"Found {len(result)} events from the US on {yesterday}")
-
-            if result and result.data:
-                # Show first event
-                first_event = result.data[0]
-                print("\nFirst event:")
-                print(f"  ID: {first_event.global_event_id}")
-                print(f"  Date: {first_event.date}")
-                print(f"  Event Code: {first_event.event_code}")
-                print(f"  Goldstein Scale: {first_event.goldstein_scale}")
-        except DataError as e:
-            print(f"Data error querying events: {e}")
-        except APIError as e:
-            print(f"API error querying events: {e}")
-        except Exception as e:
-            print(f"Unexpected error: {e}")
+        result = await client.events.query(event_filter)
+        print(f"Found {len(result)} events from the US on {yesterday}")
+        if result and result.data:
+            # Show first event
+            first_event = result.data[0]
+            print("\nFirst event:")
+            print(f"  ID: {first_event.global_event_id}")
+            print(f"  Date: {first_event.date}")
+            print(f"  Event Code: {first_event.event_code}")
+            print(f"  Goldstein Scale: {first_event.goldstein_scale}")
 
 
 async def rest_api_usage() -> None:
@@ -76,21 +68,20 @@ async def rest_api_usage() -> None:
                 sort_by="relevance",
             )
             articles = await client.doc.query(doc_filter)
-            print(f"Found {len(articles)} articles")
-
-            if articles:
-                print("\nFirst article:")
-                print(f"  Title: {articles[0].title}")
-                print(f"  URL: {articles[0].url}")
-                print(f"  Seen: {articles[0].seen_datetime}")
         except RateLimitError as e:
-            print(f"Rate limit exceeded: {e}")
+            print(f"UNAVAILABLE: DOC rate limit (HTTP 429). {e}")
             if e.retry_after:
                 print(f"Please retry after {e.retry_after} seconds")
-        except APIError as e:
-            print(f"API error searching articles: {e}")
-        except Exception as e:
-            print(f"Unexpected error: {e}")
+            return
+
+        if not articles:
+            message = "DOC returned no articles for 'climate change'"
+            raise APIError(message)
+        print(f"Found {len(articles)} articles")
+        print("\nFirst article:")
+        print(f"  Title: {articles[0].title}")
+        print(f"  URL: {articles[0].url}")
+        print(f"  Seen: {articles[0].seen_datetime}")
 
 
 async def lookup_usage() -> None:
@@ -111,12 +102,9 @@ async def lookup_usage() -> None:
         # Access country codes
         print("\nCountry Code Conversions:")
         countries = client.lookups.countries
-        try:
-            iso3 = countries.fips_to_iso3("US")
-            iso2 = countries.fips_to_iso2("US")
-            print(f"  FIPS 'US' -> ISO3 '{iso3}', ISO2 '{iso2}'")
-        except Exception as e:
-            print(f"  Lookup error: {e}")
+        iso3 = countries.fips_to_iso3("US")
+        iso2 = countries.fips_to_iso2("US")
+        print(f"  FIPS 'US' -> ISO3 '{iso3}', ISO2 '{iso2}'")
 
 
 async def custom_config_usage() -> None:
@@ -197,20 +185,13 @@ async def streaming_usage() -> None:
             actor1_country="USA",
         )
 
-        try:
-            count = 0
-            async for event in client.events.stream(event_filter):
-                count += 1
-                print(f"  Event {count}: {event.global_event_id}")
-                if count >= 5:
-                    break
-            print(f"\nProcessed {count} events (stopped early for demo)")
-        except DataError as e:
-            print(f"Data error streaming events: {e}")
-        except APIError as e:
-            print(f"API error streaming events: {e}")
-        except Exception as e:
-            print(f"Unexpected error: {e}")
+        count = 0
+        async for event in client.events.stream(event_filter):
+            count += 1
+            print(f"  Event {count}: {event.global_event_id}")
+            if count >= 5:
+                break
+        print(f"\nProcessed {count} events (stopped early for demo)")
 
 
 def sync_usage() -> None:
@@ -229,11 +210,8 @@ def sync_usage() -> None:
             actor1_country="CHN",
         )
 
-        try:
-            result = client.events.query_sync(event_filter)
-            print(f"Found {len(result)} events from China on {yesterday}")
-        except Exception as e:
-            print(f"Error querying events: {e}")
+        result = client.events.query_sync(event_filter)
+        print(f"Found {len(result)} events from China on {yesterday}")
 
 
 async def main() -> None:

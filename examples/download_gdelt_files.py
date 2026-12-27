@@ -95,23 +95,17 @@ async def download_specific_file() -> None:
     logger.info("Downloading specific file: %s", url)
 
     async with FileSource() as source:
-        try:
-            # Download and extract the file
-            data = await source.download_and_extract(url)
-
-            logger.info("Downloaded %d bytes", len(data))
-
-            # Parse CSV data (TAB-delimited)
-            lines = data.decode("utf-8").splitlines()
-            logger.info("Contains %d events", len(lines))
-
-            # Show first event (if any)
-            if lines:
-                first_event = lines[0].split("\t")
-                logger.info("First event has %d fields", len(first_event))
-
-        except APIError:
-            logger.exception("Download failed")
+        # Download and extract the file
+        data = await source.download_and_extract(url)
+        logger.info("Downloaded %d bytes", len(data))
+        # Parse CSV data (TAB-delimited)
+        lines = data.decode("utf-8").splitlines()
+        logger.info("Contains %d events", len(lines))
+        first_event = lines[0].split("\t") if lines else []
+        if len(first_event) != 61:
+            message = "Expected a GDELT v2 event with 61 fields in the first row"
+            raise DataError(message)
+        logger.info("First event has %d fields", len(first_event))
 
 
 async def list_available_files() -> None:

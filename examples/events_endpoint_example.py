@@ -9,7 +9,6 @@ import asyncio
 from datetime import date
 
 from py_gdelt.endpoints import EventsEndpoint
-from py_gdelt.exceptions import APIError, DataError
 from py_gdelt.filters import DateRange, EventFilter
 from py_gdelt.sources import FileSource
 from py_gdelt.utils.dedup import DedupeStrategy
@@ -150,31 +149,13 @@ async def example_sync_usage() -> None:
 
 async def main() -> None:
     """Run all examples."""
-    try:
-        await example_basic_query()
-        await example_streaming()
-        await example_deduplication()
-        await example_filtered_query()
-
-        print("\n" + "=" * 60)
-        print("All examples completed successfully!")
-        print("=" * 60)
-
-    except DataError as e:
-        print(f"\nData error running examples: {e}")
-        import traceback
-
-        traceback.print_exc()
-    except APIError as e:
-        print(f"\nAPI error running examples: {e}")
-        import traceback
-
-        traceback.print_exc()
-    except Exception as e:
-        print(f"\nUnexpected error running examples: {e}")
-        import traceback
-
-        traceback.print_exc()
+    await example_basic_query()
+    await example_streaming()
+    await example_deduplication()
+    await example_filtered_query()
+    print("\n" + "=" * 60)
+    print("All examples completed successfully!")
+    print("=" * 60)
 
 
 if __name__ == "__main__":
