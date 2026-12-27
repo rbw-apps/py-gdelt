@@ -97,6 +97,25 @@ python examples/query_mentions.py
 python examples/bigquery_example.py
 ```
 
+## Weekly verification
+
+Run `bash scripts/verify_examples.sh` from the repository root after installing
+the development dependencies and all extras. The Linux runner needs GNU
+`timeout`. It exits nonzero if any example fails and reports the last 3 KB
+of each failure so a verbose script cannot crowd later failures out of the report.
+
+The runner limits each file query to one 15-minute archive. Running a script
+directly can download full days of data. The concurrency demo uses sample DOC
+and GEO responses to avoid a burst of live requests. Separate examples probe
+those services live. The NGrams script runs against small NDJSON samples with
+and without matches. This checks its queries and output without verifying
+archive availability. The runner disables BigQuery fallback and reports
+credential-dependent examples as skipped.
+
+The report distinguishes a DOC rate limit, the GEO route's HTTP 404 and the
+TV or TVAI relocation page from successful live checks. Other HTTP errors,
+unexpected HTML and timeouts fail verification.
+
 ## Quick Start
 
 Basic usage pattern with GDELTClient:

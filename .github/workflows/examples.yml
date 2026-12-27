@@ -29,45 +29,21 @@ jobs:
 
       - name: Run examples
         id: examples
+        continue-on-error: true
+        shell: bash
         run: |
-          set +e  # Don't exit on first failure
-          failed=0
+          set -o pipefail
+          bash scripts/verify_examples.sh | tee output.txt
 
-          echo "=== Running examples ===" | tee output.txt
-
-          for example in examples/*.py; do
-            if [[ "$example" == *"bigquery"* ]]; then
-              echo "SKIP: $example (requires BigQuery credentials)" | tee -a output.txt
-              continue
-            fi
-
-            echo "" | tee -a output.txt
-            echo "=== Running: $example ===" | tee -a output.txt
-
-            # Run with timeout and capture exit code
-            timeout 120 uv run python "$example" 2>&1 | tee -a output.txt
-            exit_code=${PIPESTATUS[0]}
-
-            if [ $exit_code -ne 0 ]; then
-              echo "FAILED: $example (exit code: $exit_code)" | tee -a output.txt
-              failed=1
-            else
-              echo "SUCCESS: $example" | tee -a output.txt
-            fi
-          done
-
-          echo "" | tee -a output.txt
-          echo "=== Summary ===" | tee -a output.txt
-
-          if [ $failed -eq 1 ]; then
-            echo "Some examples failed!" | tee -a output.txt
-            echo "examples_failed=true" >> $GITHUB_OUTPUT
-          else
-            echo "All examples passed!" | tee -a output.txt
+      - name: Report unavailable services
+        run: |
+          if grep -q '^UPSTREAM UNAVAILABLE:' output.txt; then
+            echo "::warning::Some live services were unavailable. See the run summary."
+            grep '^UPSTREAM UNAVAILABLE:\|^UNAVAILABLE:' output.txt >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Find existing issue
-        if: steps.examples.outputs.examples_failed == 'true'
+        if: steps.examples.outcome == 'failure'
         id: find_issue
         uses: actions/github-script@v9
         with:
@@ -83,7 +59,7 @@ jobs:
             }
 
       - name: Update or create issue
-        if: steps.examples.outputs.examples_failed == 'true'
+        if: steps.examples.outcome == 'failure'
         uses: actions/github-script@v9
         with:
           script: |
@@ -123,5 +99,5 @@ jobs:
             }
 
       - name: Fail workflow if examples failed
-        if: steps.examples.outputs.examples_failed == 'true'
+        if: steps.examples.outcome == 'failure'
         run: exit 1

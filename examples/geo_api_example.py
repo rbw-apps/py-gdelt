@@ -11,8 +11,10 @@ Demonstrates:
 
 import asyncio
 
+import httpx
+
 from py_gdelt import GDELTClient
-from py_gdelt.exceptions import APIError, APIUnavailableError, RateLimitError
+from py_gdelt.exceptions import APIError, APIUnavailableError
 
 
 async def search_locations() -> None:
@@ -22,32 +24,22 @@ async def search_locations() -> None:
     print("=" * 60)
 
     async with GDELTClient() as client:
-        try:
-            # Search for earthquake-related locations
-            result = await client.geo.search(
-                "earthquake",
-                timespan="7d",
-                max_points=50,
-            )
-
-            print(f"\nFound {len(result.points)} locations for 'earthquake'")
-            print("\nTop locations by article count:")
-
-            # Sort by count
-            sorted_points = sorted(result.points, key=lambda p: p.count, reverse=True)
-            for point in sorted_points[:10]:
-                print(f"  - {point.name or 'Unknown'}: {point.count} articles")
-                print(f"    Coordinates: ({point.lat:.2f}, {point.lon:.2f})")
-        except RateLimitError as e:
-            print(f"Rate limit exceeded: {e}")
-            if e.retry_after:
-                print(f"Please retry after {e.retry_after} seconds")
-        except APIUnavailableError:
-            raise
-        except APIError as e:
-            print(f"API error searching locations: {e}")
-        except Exception as e:
-            print(f"Unexpected error: {e}")
+        # Search for earthquake-related locations
+        result = await client.geo.search(
+            "earthquake",
+            timespan="7d",
+            max_points=50,
+        )
+        if not result.points:
+            message = "GEO returned no locations for 'earthquake'"
+            raise APIError(message)
+        print(f"\nFound {len(result.points)} locations for 'earthquake'")
+        print("\nTop locations by article count:")
+        # Sort by count
+        sorted_points = sorted(result.points, key=lambda p: p.count, reverse=True)
+        for point in sorted_points[:10]:
+            print(f"  - {point.name or 'Unknown'}: {point.count} articles")
+            print(f"    Coordinates: ({point.lat:.2f}, {point.lon:.2f})")
 
 
 async def search_with_bounding_box() -> None:
@@ -57,30 +49,19 @@ async def search_with_bounding_box() -> None:
     print("=" * 60)
 
     async with GDELTClient() as client:
-        try:
-            # Search within Europe bounding box (min_lat, min_lon, max_lat, max_lon)
-            europe_bbox = (35.0, -10.0, 70.0, 40.0)
-
-            result = await client.geo.search(
-                "energy crisis",
-                timespan="7d",
-                bounding_box=europe_bbox,
-                max_points=30,
+        # Search within Europe bounding box (min_lat, min_lon, max_lat, max_lon)
+        europe_bbox = (35.0, -10.0, 70.0, 40.0)
+        result = await client.geo.search(
+            "energy crisis",
+            timespan="7d",
+            bounding_box=europe_bbox,
+            max_points=30,
+        )
+        print(f"\nFound {len(result.points)} locations in Europe for 'energy crisis'")
+        for point in result.points[:10]:
+            print(
+                f"  - {point.name}: {point.count} articles at ({point.lat:.2f}, {point.lon:.2f})",
             )
-
-            print(f"\nFound {len(result.points)} locations in Europe for 'energy crisis'")
-            for point in result.points[:10]:
-                print(
-                    f"  - {point.name}: {point.count} articles at ({point.lat:.2f}, {point.lon:.2f})",
-                )
-        except RateLimitError as e:
-            print(f"Rate limit exceeded: {e}")
-            if e.retry_after:
-                print(f"Please retry after {e.retry_after} seconds")
-        except APIError as e:
-            print(f"API error searching with bounding box: {e}")
-        except Exception as e:
-            print(f"Unexpected error: {e}")
 
 
 async def get_geojson_output() -> None:
@@ -90,31 +71,23 @@ async def get_geojson_output() -> None:
     print("=" * 60)
 
     async with GDELTClient() as client:
-        try:
-            # Get GeoJSON format for use with mapping libraries
-            geojson = await client.geo.to_geojson(
-                "climate protest",
-                timespan="30d",
-                max_points=100,
-            )
-
-            print(f"\nGeoJSON type: {geojson.get('type')}")
-            features = geojson.get("features", [])
-            print(f"Number of features: {len(features)}")
-
-            if features:
-                print("\nFirst feature:")
-                feat = features[0]
-                print(f"  Geometry: {feat.get('geometry', {}).get('type')}")
-                print(f"  Properties: {list(feat.get('properties', {}).keys())}")
-        except RateLimitError as e:
-            print(f"Rate limit exceeded: {e}")
-            if e.retry_after:
-                print(f"Please retry after {e.retry_after} seconds")
-        except APIError as e:
-            print(f"API error fetching GeoJSON: {e}")
-        except Exception as e:
-            print(f"Unexpected error: {e}")
+        # Get GeoJSON format for use with mapping libraries
+        geojson = await client.geo.to_geojson(
+            "climate protest",
+            timespan="7d",
+            max_points=100,
+        )
+        features = geojson.get("features")
+        if geojson.get("type") != "FeatureCollection" or not isinstance(features, list):
+            message = "Expected a GeoJSON FeatureCollection with a features array"
+            raise APIError(message)
+        print(f"\nGeoJSON type: {geojson['type']}")
+        print(f"Number of features: {len(features)}")
+        if features:
+            print("\nFirst feature:")
+            feat = features[0]
+            print(f"  Geometry: {feat.get('geometry', {}).get('type')}")
+            print(f"  Properties: {list(feat.get('properties', {}).keys())}")
 
 
 async def main() -> None:
@@ -122,8 +95,18 @@ async def main() -> None:
     try:
         await search_locations()
     except APIUnavailableError as exc:
-        print(f"Skipping further GEO requests. {exc}")
-        return
+        cause = exc.__cause__
+        while cause is not None:
+            if (
+                isinstance(cause, httpx.HTTPStatusError)
+                and cause.response.status_code == 404
+                and str(cause.request.url.copy_with(query=None))
+                == "https://api.gdeltproject.org/api/v2/geo/geo"
+            ):
+                print(f"UNAVAILABLE: {exc}")
+                return
+            cause = cause.__cause__
+        raise
     await search_with_bounding_box()
     await get_geojson_output()
 

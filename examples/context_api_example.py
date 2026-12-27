@@ -4,6 +4,7 @@
 import asyncio
 
 from py_gdelt import GDELTClient
+from py_gdelt.exceptions import APIError
 
 
 async def main() -> None:
@@ -11,6 +12,9 @@ async def main() -> None:
     async with GDELTClient() as client:
         articles = await client.context.search("earthquake", timespan="24h", max_results=5)
 
+    if not articles:
+        message = "Context returned no articles for 'earthquake'"
+        raise APIError(message)
     print(f"Found {len(articles)} articles")
     for article in articles:
         print(article.title or article.domain, article.url)
