@@ -1,124 +1,146 @@
-name: Publish to PyPI
+name: Release and publish
 
 on:
-  release:
-    types: [published]
-  workflow_dispatch:  # Manual trigger for testing
+  push:
+    branches: [main]
+  workflow_dispatch:
     inputs:
+      tag:
+        description: Published GitHub release tag (gdelt-py-vX.Y.Z)
+        required: true
+        type: string
       environment:
-        description: 'Environment to publish to'
+        description: Target index (production requires identical files on TestPyPI)
         required: true
         type: choice
-        options:
-          - testpypi
-          - pypi
+        options: [testpypi, pypi]
+
+permissions: {}
 
 jobs:
-  build:
-    name: Build distribution
-    runs-on: blacksmith-4vcpu-ubuntu-2604
-    steps:
-      - name: Checkout code
-        uses: useblacksmith/checkout@v1
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-        with:
-          version: "latest"
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-
-      - name: Build package
-        run: uv build
-
-      - name: Upload distribution artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: python-package-distributions
-          path: dist/
-
-  publish-to-testpypi:
-    name: Publish to TestPyPI
-    needs: [build]
-    runs-on: blacksmith-4vcpu-ubuntu-2604
-    if: github.event_name == 'workflow_dispatch' && inputs.environment == 'testpypi'
-    environment:
-      name: testpypi
-      url: https://test.pypi.org/p/gdelt-py
-    permissions:
-      id-token: write  # IMPORTANT: mandatory for trusted publishing
-
-    steps:
-      - name: Download distribution artifacts
-        uses: actions/download-artifact@v8
-        with:
-          name: python-package-distributions
-          path: dist/
-
-      - name: Publish to TestPyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          repository-url: https://test.pypi.org/legacy/
-          verbose: true
-
-  publish-to-pypi:
-    name: Publish to PyPI
-    needs: [build]
-    runs-on: blacksmith-4vcpu-ubuntu-2604
-    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.environment == 'pypi')
-    environment:
-      name: pypi
-      url: https://pypi.org/p/gdelt-py
-    permissions:
-      id-token: write  # IMPORTANT: mandatory for trusted publishing
-
-    steps:
-      - name: Download distribution artifacts
-        uses: actions/download-artifact@v8
-        with:
-          name: python-package-distributions
-          path: dist/
-
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          verbose: true
-
-  create-github-release-notes:
-    name: Update GitHub Release Notes
-    needs: [publish-to-pypi]
-    runs-on: blacksmith-4vcpu-ubuntu-2604
-    if: github.event_name == 'release'
+  release:
+    if: github.event_name == 'push' && github.repository == 'rbw-apps/py-gdelt'
+    uses: ./.github/workflows/release-please.yml
     permissions:
       contents: write
+      issues: write
+      pull-requests: write
 
+  # GITHUB_TOKEN releases do not trigger another workflow. Manual runs skip release.
+  build:
+    needs: release
+    if: >-
+      !cancelled() && github.repository == 'rbw-apps/py-gdelt' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && needs.release.result == 'success' && needs.release.outputs.release_created == 'true') ||
+       (github.event_name == 'workflow_dispatch' && (inputs.environment == 'testpypi' || inputs.environment == 'pypi')))
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ github.event_name == 'push' && needs.release.outputs.tag_name || inputs.tag }}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      version: ${{ steps.verify.outputs.version }}
     steps:
-      - name: Checkout code
-        uses: useblacksmith/checkout@v1
-
-      - name: Extract version from pyproject.toml
-        id: get_version
-        run: |
-          VERSION=$(grep '^version = ' pyproject.toml | head -1 | sed 's/version = "\(.*\)"/\1/')
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "Extracted version: $VERSION"
-
-      - name: Add PyPI link to release notes
-        uses: softprops/action-gh-release@v3
+      - uses: useblacksmith/checkout@v1
         with:
-          append_body: true
-          body: |
-            ---
+          # A queued Release Please run can see merges newer than its trigger.
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
 
-            ## Installation
+      - name: Resolve a published release on main to its exact commit
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.release.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^gdelt-py-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          git merge-base --is-ancestor "$sha" HEAD
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$sha" == "$RELEASE_SHA" ]]
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" |
+            jq -e --arg tag "$TAG" --arg sha "$sha" '
+              .tag_name == $tag and .target_commitish == $sha and
+              .draft == false and .prerelease == false and .published_at != null'
+          echo "version=${TAG#gdelt-py-v}" >> "$GITHUB_OUTPUT"
+          git checkout --detach "$sha"
 
-            ```bash
-            pip install gdelt-py==${{ steps.get_version.outputs.version }}
-            # or with uv
-            uv add gdelt-py==${{ steps.get_version.outputs.version }}
-            ```
+      - uses: astral-sh/setup-uv@v7
+        with:
+          # Use the same bundled uv_build for both index runs.
+          version: "0.11.33"
+          enable-cache: false
 
-            View on [PyPI](https://pypi.org/project/gdelt-py/${{ steps.get_version.outputs.version }}/)
+      - name: Verify the locked project, sdist and installed wheel
+        run: |
+          uv python install 3.12
+          uv lock --check --python 3.12
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" uv build --python 3.12
+          uv venv --python 3.12 .wheel-venv
+          uv pip install --python .wheel-venv/bin/python dist/*.whl
+          .wheel-venv/bin/python -I scripts/check_release.py "$TAG"
+          sha256sum dist/*.whl dist/*.tar.gz >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        id: upload
+        with:
+          name: distributions-${{ github.run_attempt }}
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: >-
+      !cancelled() && needs.build.result == 'success' && needs.build.outputs.artifact_id != '' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      (inputs.environment == 'testpypi' || inputs.environment == 'pypi')
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    concurrency: publish-${{ inputs.environment }}-${{ needs.build.outputs.version }}
+    environment:
+      name: ${{ inputs.environment == 'testpypi' && 'test-pypi' || 'pypi' }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          merge-multiple: true
+          path: dist/
+
+      - name: Reject duplicate versions and require exact TestPyPI files for production
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          TARGET: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          index=pypi.org
+          if [[ "$TARGET" == testpypi ]]; then
+            index=test.pypi.org
+          else
+            curl -fsS "https://test.pypi.org/pypi/gdelt-py/$VERSION/json" -o test.json
+            for file in dist/*.whl dist/*.tar.gz; do
+              hash=$(sha256sum "$file" | cut -d' ' -f1)
+              jq -e --arg name "${file##*/}" --arg hash "$hash" '
+                any(.urls[]; .filename == $name and .digests.sha256 == $hash and .yanked == false)' test.json
+            done
+          fi
+          status=$(curl -sS -o /dev/null -w '%{http_code}' "https://$index/pypi/gdelt-py/$VERSION/json")
+          if [[ "$status" != 404 ]]; then
+            echo "::error::Expected an unused version on $index, got HTTP $status"
+            exit 1
+          fi
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        if: inputs.environment == 'testpypi'
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        if: inputs.environment == 'pypi'

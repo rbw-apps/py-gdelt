@@ -4,6 +4,8 @@ py-gdelt: Python client library for GDELT (Global Database of Events, Language, 
 This library provides unified access to all GDELT data sources with a modern, type-safe API.
 """
 
+from importlib.metadata import version
+
 from py_gdelt.analytics import (
     ComparisonResult,
     DyadResult,
@@ -41,7 +43,7 @@ from py_gdelt.sources.columns import EventColumns, GKGColumns, MentionColumns
 from py_gdelt.sources.metadata import QueryEstimate, QueryMetadata
 
 
-__version__ = "0.1.13"
+__version__ = version("gdelt-py")
 
 __all__ = [
     "APIError",

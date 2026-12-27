@@ -455,10 +455,6 @@ color = true
 
 [tool.commitizen]
 name = "cz_conventional_commits"
-version = "0.1.12"
-version_files = [
-    "pyproject.toml:version",
-    "src/py_gdelt/__init__.py:__version__",
-]
-tag_format = "v$version"
+version_provider = "pep621"
+tag_format = "gdelt-py-v$version"
 update_changelog_on_bump = true
